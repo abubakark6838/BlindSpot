@@ -1,20 +1,25 @@
 # install.ps1 - BlindSpot auto-install / auto-update
 #
 # One command on the user's PC:
-#   powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/<user>/<repo>/main/install.ps1 | iex"
+#   powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/abubakark6838/BlindSpot/main/install.ps1 | iex"
 #
 # What it does, in order:
 #   1. elevates itself (HKLM AppInit needs admin)
 #   2. downloads the CURRENT payload from the repo (always the newest)
-#   3. reads the old AppInit path, renames it out and deletes it, drops the
-#      old random folder  -> update never leaves two copies
+#   3. retires the old AppInit entry + its file and folder (update never
+#      leaves two copies)
 #   4. writes the DLL into a hidden random subfolder of the Spotlight tree
 #      under an innocuous name, hidden+system attributes
 #   5. points AppInit_DLLs at it (short path, unsigned allowed) so HD-Player
 #      loads it on every start - no loader, no daemon, no autostart at boot
-#   6. opens the firewall ports the phone needs
+#   6. VERIFIES that AppInit actually loads (spawns a test process and looks
+#      for the module). Windows can silently refuse - Secure Boot, a security
+#      product, or a policy - and the old script then reported success while
+#      nothing loaded. On failure it falls back to the BlueStacks folder
+#      (dbghelp.dll next to HD-Player.exe), which is the path that always works.
+#   7. opens the firewall ports the phone needs
 #
-# Uninstall:  powershell ... -File install.ps1 -Uninstall
+# Uninstall:  install.ps1 -Uninstall
 param(
     [string]$Repo       = $env:BS_REPO,
     [string]$Branch     = 'main',
@@ -28,6 +33,7 @@ $ErrorActionPreference = 'Stop'
 if (-not $Repo) { $Repo = 'abubakark6838/BlindSpot' }
 
 $Key = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Windows'
+$Spot = 'C:\Windows\Web\Wallpaper\Spotlight'
 
 function Test-Admin {
     $id = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -61,6 +67,10 @@ try { $oldEntry = (Get-ItemProperty -Path $Key -Name AppInit_DLLs -ErrorAction S
 $oldList = @()
 if ($oldEntry) { $oldList = @($oldEntry -split '[ ,]+' | Where-Object { $_ -match '\.dll$' }) }
 
+$oursPattern = 'ddia\.dll$|' + [regex]::Escape($DllName) + '$'
+$ours = @($oldList | Where-Object { $_ -match $oursPattern })
+$keep = @($oldList | Where-Object { $_ -and ($_ -notmatch $oursPattern) })
+
 function Retire-Path([string]$path) {
     if (-not $path) { return }
     $full = $null
@@ -75,18 +85,48 @@ function Retire-Path([string]$path) {
     }
 }
 
-# Keep every foreign AppInit entry; ours is retired and replaced.
-$keep = @($oldList | Where-Object { $_ -and ($_ -notmatch 'ddia\.dll$') -and ($_ -notmatch 'msftedit_1\.dll$') })
+function Set-AppInit([string]$value) {
+    Set-ItemProperty -Path $Key -Name AppInit_DLLs -Value $value -Type String
+    if ($value.Trim()) {
+        Set-ItemProperty -Path $Key -Name LoadAppInit_DLLs -Value 1 -Type DWord
+    } else {
+        Set-ItemProperty -Path $Key -Name LoadAppInit_DLLs -Value 0 -Type DWord
+        Set-ItemProperty -Path $Key -Name RequireSignedAppInit_DLLs -Value 1 -Type DWord
+    }
+}
 
+function EmulatorDir {
+    foreach ($k in 'HKLM:\SOFTWARE\BlueStacks_msi5', 'HKLM:\SOFTWARE\WOW6432Node\BlueStacks_msi5',
+                   'HKLM:\SOFTWARE\BlueStacks_nxt', 'HKLM:\SOFTWARE\WOW6432Node\BlueStacks_nxt') {
+        $d = (Get-ItemProperty $k -Name InstallDir -ErrorAction SilentlyContinue).InstallDir
+        if ($d -and (Test-Path (Join-Path $d 'HD-Player.exe'))) { return $d.TrimEnd('\') }
+    }
+    $hd = Get-Process HD-Player -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($hd -and $hd.Path) { return (Split-Path $hd.Path -Parent) }
+    return $null
+}
+
+# AppInit is applied to every new process that loads user32 - powershell does.
+function Test-AppInitLoad {
+    try {
+        $child = Start-Process powershell -ArgumentList @('-NoProfile', '-Command', 'Start-Sleep -Seconds 2') -PassThru -WindowStyle Hidden
+    } catch { return $null }
+    $ok = $false
+    for ($i = 0; $i -lt 15 -and -not $ok; $i++) {
+        Start-Sleep -Milliseconds 150
+        try { $child.Refresh(); $ok = [bool]($child.Modules | Where-Object { $_.ModuleName -ieq $DllName }) } catch { }
+    }
+    try { if (-not $child.HasExited) { $child | Stop-Process -Force } } catch { }
+    return $ok
+}
+
+# ------------------------------------------------------------------ uninstall
 if ($Uninstall) {
-    $rest = ($keep -join ' ')
-    Set-ItemProperty -Path $Key -Name LoadAppInit_DLLs -Value 0 -Type DWord
-    Set-ItemProperty -Path $Key -Name RequireSignedAppInit_DLLs -Value 1 -Type DWord
-    Set-ItemProperty -Path $Key -Name AppInit_DLLs -Value $rest -Type String
-    foreach ($e in $oldList) { Retire-Path $e }
-    Retire-Path 'C:\Windows\Web\Wallpaper\Spotlight\ddia.dll'
-    Retire-Path 'C:\Windows\Web\Wallpaper\Spotlight\remote.cfg'
-    Write-Host 'Uninstalled: AppInit cleared, payload retired.'
+    Set-AppInit (($keep -join ' ').Trim())
+    foreach ($e in $ours) { Retire-Path $e }
+    Retire-Path (Join-Path $Spot 'ddia.dll')
+    Retire-Path (Join-Path $Spot 'remote.cfg')
+    Write-Host 'Uninstalled: our AppInit entries cleared, payload retired.'
     return
 }
 
@@ -103,19 +143,17 @@ if ($head.Length -lt 0x10000 -or $head[0] -ne 0x4D -or $head[1] -ne 0x5A) {
 }
 
 # ------------------------------------------------------------ install dir
-$root = 'C:\Windows\Web\Wallpaper\Spotlight'
-New-Item -ItemType Directory -Path $root -Force | Out-Null
+New-Item -ItemType Directory -Path $Spot -Force | Out-Null
 $hex  = -join (1..16 | ForEach-Object { '{0:x}' -f (Get-Random -Maximum 16) })
-$dir  = Join-Path $root $hex
+$dir  = Join-Path $Spot $hex
 New-Item -ItemType Directory -Path $dir -Force | Out-Null
 $target = Join-Path $dir $DllName
 
 # clear old values first: no process may map the file we are about to replace
 Set-ItemProperty -Path $Key -Name LoadAppInit_DLLs -Value 0 -Type DWord
-foreach ($e in $oldList) { Retire-Path $e }
+foreach ($e in $ours) { Retire-Path $e }
 
 Copy-Item -LiteralPath $tmp -Destination $target -Force
-Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
 
 # optional config next to the DLL (the DLL reads remote.cfg from its own dir)
 try {
@@ -129,13 +167,52 @@ attrib +h +s "$target" | Out-Null
 attrib +h +s "$dir" | Out-Null
 
 # --------------------------------------------------------------- AppInit
-$fso  = New-Object -ComObject Scripting.FileSystemObject
+$fso   = New-Object -ComObject Scripting.FileSystemObject
 $short = $fso.GetFile($target).ShortPath
 $value = (($keep + $short) | Where-Object { $_ }) -join ' '
 
 Set-ItemProperty -Path $Key -Name RequireSignedAppInit_DLLs -Value 0 -Type DWord
-Set-ItemProperty -Path $Key -Name AppInit_DLLs -Value $value -Type String
-Set-ItemProperty -Path $Key -Name LoadAppInit_DLLs -Value 1 -Type DWord
+Set-AppInit $value
+
+# ------------------------------------------------------------- verify
+$loaded = Test-AppInitLoad
+if ($loaded) {
+    Write-Host 'AppInit: VERIFIED (test process loaded the DLL)'
+} else {
+    Write-Host 'AppInit: NOT loading on this PC - using the BlueStacks folder instead'
+    # revert our entry, keep foreign ones
+    Set-AppInit (($keep -join ' ').Trim())
+
+    $bs = EmulatorDir
+    if ($bs) {
+        $proxy = Join-Path $bs 'dbghelp.dll'
+        # Only touch the file when it is absent or already ours (same bytes);
+        # never overwrite a genuine BlueStacks dbghelp.
+        $isOurs = $true
+        if (Test-Path $proxy) {
+            $isOurs = ((Get-FileHash $proxy -Algorithm SHA256).Hash -eq (Get-FileHash $tmp -Algorithm SHA256).Hash)
+        }
+        if ($isOurs) {
+            Copy-Item -LiteralPath $tmp -Destination $proxy -Force
+            attrib +h +s "$proxy" | Out-Null
+            Write-Host "Fallback installed: $proxy"
+            Write-Host 'BlueStacks ko poora band karke dobara kholo.'
+        } else {
+            Write-Host "BlueStacks folder me pehle se dbghelp.dll hai (hamara nahi) - usko chheda nahi."
+        }
+    } else {
+        Write-Host 'BlueStacks install folder nahi mila (na registry, na running process).'
+    }
+
+    Write-Host ''
+    Write-Host 'Diagnostics is PC ke liye:'
+    try { Write-Host ("  SecureBoot : " + (Confirm-SecureBootUEFI)) } catch { Write-Host '  SecureBoot : unknown' }
+    Write-Host ("  AppInit    : " + ((Get-ItemProperty $Key -Name AppInit_DLLs -ErrorAction SilentlyContinue).AppInit_DLLs))
+    Write-Host ("  LoadAppInit: " + ((Get-ItemProperty $Key -Name LoadAppInit_DLLs -ErrorAction SilentlyContinue).LoadAppInit_DLLs))
+    Write-Host ("  Payload    : " + $(if (Test-Path $target) { 'present' } else { 'MISSING (antivirus ne hata diya)' }))
+    Write-Host '  Ye output bhejo, phir exact fix pata chalega.'
+}
+Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
 
 # ------------------------------------------------------------- firewall
 netsh advfirewall firewall delete rule name="BlindSpot Panel"     | Out-Null
