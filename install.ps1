@@ -37,13 +37,21 @@ function Test-Admin {
 
 # ---------------------------------------------------------------- elevated?
 if (-not (Test-Admin)) {
-    $cmd = "irm https://raw.githubusercontent.com/$Repo/$Branch/$ScriptPath | iex"
-    if ($Uninstall) {
-        $cmd = "& ([scriptblock]::Create((irm https://raw.githubusercontent.com/$Repo/$Branch/$ScriptPath))) -Uninstall"
+    $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass')
+    if ($PSCommandPath) {
+        # Re-run THIS file elevated - a private repo raw URL needs auth, so
+        # re-downloading would 404. Quoted because the path may contain spaces.
+        $argList += ('-File "{0}"' -f $PSCommandPath)
+        if ($Uninstall) { $argList += '-Uninstall' }
+    } else {
+        $cmd = "irm https://raw.githubusercontent.com/$Repo/$Branch/$ScriptPath | iex"
+        if ($Uninstall) {
+            $cmd = "& ([scriptblock]::Create((irm https://raw.githubusercontent.com/$Repo/$Branch/$ScriptPath))) -Uninstall"
+        }
+        $argList += @('-Command', $cmd)
     }
     Write-Host 'Need administrator - opening the UAC prompt...'
-    Start-Process powershell -Verb RunAs -ArgumentList @(
-        '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', $cmd)
+    Start-Process powershell -Verb RunAs -ArgumentList $argList
     return
 }
 

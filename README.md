@@ -4,18 +4,13 @@ One command installs the payload into a hidden folder and arms it so BlueStacks
 loads it on every start. Running the same command again updates it: the old copy
 is retired and the new one installed.
 
-## Install / update
+## Install / update (private repo: needs a GitHub login on the PC)
 #
-# The repo is PRIVATE, so raw.githubusercontent needs a GitHub login. On a PC
-# that is already signed in to GitHub (git credential manager), this command
-# does the whole setup:
+#   powershell -NoProfile -ExecutionPolicy Bypass -Command "$c=Join-Path $env:TEMP 'bsupd'; if(Test-Path $c){Remove-Item $c -Recurse -Force}; git clone https://github.com/abubakark6838/BlindSpot $c; & (Join-Path $c 'install.ps1')"
 #
-#   powershell -NoProfile -ExecutionPolicy Bypass -Command "$c=Join-Path $env:TEMP 'bsupd'; if(Test-Path $c){Remove-Item $c -Recurse -Force}; git clone https://github.com/abubakark6838/BlindSpot $c; & \"$c\install.ps1\""
-#
-# For users who are NOT signed in, the repo has to be public (or they need a
-# token): a private raw URL returns 404 without auth.
-#
-# Uninstall: append -Uninstall to the install.ps1 call.
+# The script asks for admin itself (UAC). Uninstall: add -Uninstall to install.ps1.
+# A machine that is NOT signed in to GitHub cannot read a private repo - make
+# the repo public (or use a token) for distribution to other people.
 
 ## What it does
 
