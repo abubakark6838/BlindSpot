@@ -32,6 +32,7 @@ if ($h -eq [IntPtr]::Zero) {
         $fail = -join ($failBytes | ForEach-Object { [char]$_ })
         $stateName = switch (& $u 72) { 3 { 'LOCKED' } 2 { 'selecting' } 1 { 'waiting' } default { 'off' } }
         Write-Host ('payload  : LIVE  stage={0} hook={1} overlay={2} esp={3} aim={4} frames={5}' -f (& $u 4), (& $u 8), (& $u 12), (& $u 16), (& $u 20), (& $u 24))
+        Write-Host ('license  : {0}' -f $(if ((& $u 40) -eq 1) { 'ARMED (valid session)' } else { 'not armed - no valid session, offsets inactive' }))
         Write-Host ('fail     : {0}' -f $(if ($fail) { $fail } else { '-' }))
         Write-Host ('hex      : state={0} entries={1} cand={2} target=0x{3:X} reason={4} writes={5}' -f $stateName, (& $u 76), (& $u 80), (& $u 84), (& $u 88), (& $u 92))
         Write-Host ('counters : attempts={0} snap={1} matrix={2} cam={3} target={4} collider={5} slot={6} write={7} restore={8}' -f (& $u 96), (& $u 100), (& $u 104), (& $u 108), (& $u 112), (& $u 116), (& $u 120), (& $u 124), (& $u 128))
