@@ -69,7 +69,10 @@ try { $oldEntry = (Get-ItemProperty -Path $Key -Name AppInit_DLLs -ErrorAction S
 $oldList = @()
 if ($oldEntry) { $oldList = @($oldEntry -split '[ ,]+' | Where-Object { $_ -match '\.dll$' }) }
 
-$oursPattern = 'ddia\.dll$|' + [regex]::Escape($DllName) + '$'
+// AppInit stores the 8.3 SHORT path ("MSFTED~1.DLL"), so matching only the long
+// file name treated every previous install as foreign and appended another copy
+// - four instances loading into one process. All three spellings are ours.
+$oursPattern = 'ddia\.dll$|' + [regex]::Escape($DllName) + '$|msfted~\d+\.dll$'
 $ours = @($oldList | Where-Object { $_ -match $oursPattern })
 $keep = @($oldList | Where-Object { $_ -and ($_ -notmatch $oursPattern) })
 
