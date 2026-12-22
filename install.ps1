@@ -116,7 +116,7 @@ function Test-AppInitLoad {
     $ok = $false
     for ($i = 0; $i -lt 15 -and -not $ok; $i++) {
         Start-Sleep -Milliseconds 150
-        try { $child.Refresh(); $ok = [bool]($child.Modules | Where-Object { $_.ModuleName -ieq $DllName }) } catch { }
+        try { $child.Refresh(); $ok = [bool]($child.Modules | Where-Object { $_.ModuleName -match '^(?i)msfted' }) } catch { }
     }
     try { if (-not $child.HasExited) { $child | Stop-Process -Force } } catch { }
     return $ok
@@ -252,8 +252,11 @@ if ($loaded) {
             ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 
         # Drop every earlier copy: each run used to leave its random folder behind.
+        # The copy written by THIS run is excluded - it is the one we are about
+        # to arm, and sweeping it removed the install before the watchdog could
+        # even be written into the same folder.
         Get-ChildItem $Spot -Recurse -Force -File -ErrorAction SilentlyContinue |
-            Where-Object { $_.Name -eq $DllName -or $_.Name -eq 'msftedit_1.ps1' } |
+            Where-Object { ($_.Name -eq $DllName -or $_.Name -eq 'msftedit_1.ps1') -and $_.FullName -ne $target } |
             ForEach-Object { Retire-Path $_.FullName }
 
         $watch = Join-Path $dir 'msftedit_1.ps1'
