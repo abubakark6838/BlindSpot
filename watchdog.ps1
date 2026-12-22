@@ -60,7 +60,15 @@ public static class Inj
 while ($true) {
     $p = Get-Process HD-Player -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($p -and -not [Inj]::IsUp()) {
-        [Inj]::Inject($p.Id, $dll) | Out-Null
+        $ok = [Inj]::Inject($p.Id, $dll)
+        if (-not $ok) {
+            # One line per failure, in our own hidden folder: "it did nothing"
+            # has to be diagnosable from the outside.
+            try {
+                $err = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
+                Add-Content -LiteralPath (Join-Path $PSScriptRoot 'watch.log') -Value ("{0} inject pid={1} failed err={2}" -f (Get-Date -Format HH:mm:ss), $p.Id, $err)
+            } catch { }
+        }
     }
     Start-Sleep -Seconds 4
 }

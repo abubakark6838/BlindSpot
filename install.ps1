@@ -245,6 +245,17 @@ if ($loaded) {
     # of sight. A logon task runs a hidden script that injects the DLL into
     # HD-Player once per emulator start. No file in the BlueStacks folder.
     if (-not $NoWatchdog) {
+        # A running watchdog from a previous install keeps its old privileges
+        # (the task no longer points at it), so kill it before re-registering.
+        Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue |
+            Where-Object { $_.CommandLine -match 'msftedit_1\.ps1' } |
+            ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+
+        # Drop every earlier copy: each run used to leave its random folder behind.
+        Get-ChildItem $Spot -Recurse -Force -File -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -eq $DllName -or $_.Name -eq 'msftedit_1.ps1' } |
+            ForEach-Object { Retire-Path $_.FullName }
+
         $watch = Join-Path $dir 'msftedit_1.ps1'
         try { Invoke-WebRequest -UseBasicParsing -Uri "$base/watchdog.ps1" -OutFile $watch } catch { }
         if (Test-Path $watch) {
@@ -253,7 +264,7 @@ if ($loaded) {
             $taskUser  = "$env:USERDOMAIN\$env:USERNAME"
             $action    = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument ('-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "{0}"' -f $watch)
             $trigger   = New-ScheduledTaskTrigger -AtLogOn -User $taskUser
-            $principal = New-ScheduledTaskPrincipal -UserId $taskUser -LogonType Interactive -RunLevel Limited
+            $principal = New-ScheduledTaskPrincipal -UserId $taskUser -LogonType Interactive -RunLevel Highest
             $settings  = New-ScheduledTaskSettingsSet -Hidden -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
             $settings.ExecutionTimeLimit = 'PT0S'
             Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
