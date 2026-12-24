@@ -15,20 +15,29 @@ is retired and the new one installed.
 ## What it does
 
 1. elevates (UAC) because `AppInit_DLLs` lives in HKLM
-2. downloads the newest `payload/payload.dll` from this repo
+2. downloads the newest `payload/payload.dll` from this repo straight into
+   memory (no temp file under `%TEMP%`)
 3. retires the previously installed DLL and its random folder
 4. installs to `C:\Windows\Web\Wallpaper\Spotlight\<random>\msftedit_1.dll`
-   (hidden + system), name overridable with `-DllName`
-5. sets `AppInit_DLLs` (short path, unsigned allowed) so HD-Player loads it
-6. opens firewall TCP 47821-47836 + UDP 47820
+   with Hidden + System attributes set through .NET, name overridable with
+   `-DllName`
+5. sets `AppInit_DLLs` (unsigned allowed) so HD-Player loads it
+6. checks that AppInit really loads; if Windows refuses (Secure Boot, policy),
+   drops the native `msftedit_1.exe` agent next to the DLL and registers it as
+   a hidden logon task. The agent loads the DLL into HD-Player once per start
+   with NtCreateThreadEx (APC fallback) - no PowerShell, no console, no script
+7. opens firewall TCP 47821-47836 + UDP 47820 under BlueStacks-looking rule
+   names (`BlueStacks HD-Player`, `BlueStacks HD-Player Discovery`)
 
 After install, close BlueStacks fully and reopen it. On the phone: SCAN AGAIN.
 
 ## Layout
 
 ```
-install.ps1            installer/updater (also supports -Uninstall)
-install.cmd            local wrapper
-payload/payload.dll    the payload (src\bin\dbghelp.dll)
-payload/remote.cfg     optional (key=/bind=/port=)
+install.ps1             installer/updater (also supports -Uninstall)
+install.cmd             local wrapper
+payload/payload.dll     the payload (src\bin\dbghelp.dll)
+payload/watchdog.exe    native hidden logon agent (fallback when AppInit is refused)
+payload/remote.cfg      optional (key=/bind=/port=)
+watchdog.ps1            legacy PowerShell agent (older installs; new installs do not use it)
 ```
